@@ -487,12 +487,15 @@ class ActorRolloutRefWorker(Worker):
 
             output = self.rollout_sharding_manager.postprocess_data(output)
 
-        if self._is_actor and recompute_log_prob:
-            # we should always recompute old_log_probs when it is HybridEngine
+        if self._is_actor:
+            # meta_info keys below are consumed by the final-trajectory compute_log_prob
+            # in ray_trainer.fit; write them even when recompute_log_prob is disabled,
+            # otherwise run_llm_loop output loses them and fit raises KeyError.
             output.meta_info['micro_batch_size'] = self.config.rollout.log_prob_micro_batch_size
             output.meta_info['max_token_len'] = self.config.rollout.log_prob_max_token_len_per_gpu
             output.meta_info['use_dynamic_bsz'] = self.config.rollout.log_prob_use_dynamic_bsz
             output.meta_info['temperature'] = self.config.rollout.temperature
+        if self._is_actor and recompute_log_prob:
             # perform recompute log_prob
             with self.ulysses_sharding_manager:
                 output = self.ulysses_sharding_manager.preprocess_data(output)

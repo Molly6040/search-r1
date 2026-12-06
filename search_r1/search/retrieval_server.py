@@ -1,6 +1,7 @@
 import json
 import os
 import warnings
+import time
 from typing import List, Dict, Optional
 import argparse
 
@@ -246,10 +247,17 @@ class DenseRetriever(BaseRetriever):
         
         results = []
         scores = []
+        started = time.perf_counter()
+        encode_s = search_s = docs_s = 0.0
         for start_idx in tqdm(range(0, len(query_list), self.batch_size), desc='Retrieval process: '):
             query_batch = query_list[start_idx:start_idx + self.batch_size]
+            phase = time.perf_counter()
             batch_emb = self.encoder.encode(query_batch)
+            encode_s += time.perf_counter() - phase
+            phase = time.perf_counter()
             batch_scores, batch_idxs = self.index.search(batch_emb, k=num)
+            search_s += time.perf_counter() - phase
+            phase = time.perf_counter()
             batch_scores = batch_scores.tolist()
             batch_idxs = batch_idxs.tolist()
 
@@ -259,12 +267,18 @@ class DenseRetriever(BaseRetriever):
             # chunk them back
             batch_results = [batch_results[i*num : (i+1)*num] for i in range(len(batch_idxs))]
             
+            docs_s += time.perf_counter() - phase
             results.extend(batch_results)
             scores.extend(batch_scores)
             
             del batch_emb, batch_scores, batch_idxs, query_batch, flat_idxs, batch_results
             torch.cuda.empty_cache()
             
+        if os.environ.get("SEARCH_R1_RETRIEVAL_PROFILE") == "1":
+            print(json.dumps({"event": "retrieval_timing", "queries": len(query_list),
+                              "encode_s": encode_s, "search_s": search_s, "docs_s": docs_s,
+                              "total_s": time.perf_counter() - started,
+                              "faiss_threads": faiss.omp_get_max_threads()}), flush=True)
         if return_score:
             return results, scores
         else:
@@ -381,7 +395,13 @@ if __name__ == "__main__":
     parser.add_argument('--faiss_gpu', action='store_true', help='Use GPU for computation')
     parser.add_argument("--port", type=int, default=8000, help="Server port (default 8000).")
 
+    parser.add_argument("--faiss_threads", type=int, default=0,
+                        help="CPU FAISS OpenMP threads; 0 preserves library default. Benchmark before selecting.")
     args = parser.parse_args()
+    if args.faiss_threads < 0:
+        parser.error("--faiss_threads must be >= 0")
+    if args.faiss_threads:
+        faiss.omp_set_num_threads(args.faiss_threads)
     
     # 1) Build a config (could also parse from arguments).
     #    In real usage, you'd parse your CLI arguments or environment variables.

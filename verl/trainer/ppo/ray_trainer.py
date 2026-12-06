@@ -796,7 +796,7 @@ class RayPPOTrainer(object):
                         for key in final_gen_batch_output.batch.keys():
                             final_gen_batch_output.batch[key] = final_gen_batch_output.batch[key].long()
 
-                        with torch.no_grad():
+                        with torch.no_grad(), _timer('old_log_prob_entropy', timing_raw):
                             output = self.actor_rollout_wg.compute_log_prob(final_gen_batch_output)
                             from verl.utils.grpo_diagnostics import entropy_metrics
                             pre_entropy = output.batch.pop('pre_entropy_t1')

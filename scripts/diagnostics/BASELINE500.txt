@@ -1,0 +1,50 @@
+Purpose: reproduce the existing run with paper-length schedule, then optimize wall time.
+Parent: diagnostics/tensorboard-20261128 @ 1f747a56e5571b3e955cf7268f52f8ff1543bb86.
+Only default training change: 1005 -> 500 total rollout/update iterations.
+Warmup remains .285; scheduler uses int(500*.285)=142, advances once per rollout update.
+The first update uses scheduler initial LR (zero); logged LR is next update's LR.
+Paper: https://arxiv.org/html/2503.09516v5 Appendix B.2.
+This is schedule alignment, not full paper replication (NQ-only, top_p=.95, max_turns=2 retained).
+
+Launch from fresh pretrained model in an independent checkout. Use old actual resolved
+config overrides via bash train_grpo.sh key=value ... (arguments now forwarded to Hydra).
+Confirm old microbatch/logprob/KV/seed against the archived log before launching.
+Verified old main pid1543296 overrides: actor micro=16, rollout/ref logprob micro=32, KV=.8,
+save_freq=10, VERL_DATA_SEED=42, val_before_train=false.
+Use bash scripts/diagnostics/run_baseline500.sh; it fixes these overrides and clears
+resume environment settings. This seed fixes the data shuffle, not every GPU random operation.
+Do not change these to script defaults 64/128/.6 without documenting a new experiment.
+Use unique experiment_name, checkpoint directory and TENSORBOARD_LOGDIR; remove inherited
+VERL_LR_GLOBAL_OFFSET/VERL_LR_PROTO_TOTAL_STEPS settings for fresh runs after inspecting code.
+Record full command, resolved config, source commit, GPU identity, package versions,
+CPU affinity/quota, retrieval command and thread environment. No credentials.
+
+New measurements (no loss, mask, sampling or update changes):
+- timing_s/old_log_prob_entropy: complete old-policy logprob + T1 entropy computation.
+- timing_s/retrieval_http: accumulated blocking HTTP wait per rollout (subset of gen).
+- timing_s/gen includes retrieval_http; do NOT add nested timings as disjoint phases.
+- Existing timing_s/ref, update_actor, testing, save_checkpoint, step remain available.
+- SEARCH_R1_RETRIEVAL_PROFILE=1 prints JSON encoder/search/document/total times in server log.
+- scripts/diagnostics/monitor_gpu.sh 5 > gpu.csv (separate background process).
+
+First optimization candidate: CPU FAISS OpenMP oversubscription.
+Keep existing CPU fp32 index, encoder dtype, query batch512 and HTTP ordering unchanged.
+benchmark_faiss_threads.py loads fixed actual e5 query embeddings and index once; tests
+threads 4/8/16/32 sequentially. Compare top-k IDs (exact) and scores (tolerance), include
+current default thread count as control. This is a search-only benchmark; validate selected
+setting end-to-end on identical HTTP payloads before adoption. No concurrent training benchmark.
+Apply selected value via retrieval_server.py --faiss_threads N, uvicorn one worker.
+Default 0 preserves existing behavior. No GPU-index conversion/FP16, no request merging here.
+Report median/p95 HTTP latency as well as train step durations; compare representative
+non-validation, non-checkpoint steps, with query/token counts and GPU memory peaks.
+
+Phase A: preflight, benchmark, start full 500-step run and report steps1-5 then10-20.
+Do not restart a healthy baseline to tune throughput. Propose next changes with data first.
+If any loss/grad/entropy becomes nonfinite, preserve logs and last clean checkpoint and
+stop the job; do not spend 80 further updates on NaN weights. Do not silently clamp/skip
+updates in this baseline. Reward collapse with finite tensors is itself a research result:
+record its onset; do not terminate merely because one batch reward falls.
+Record train score/val EM, completion, T1 token and sequence entropy, nonfinite fraction,
+zero-variance/all-zero/all-one groups, positive/negative ratio tails, grad norm, ref KL,
+sequence/action token lengths alongside timing. We compare onset and sample budget, not
+assume shortening warmup guarantees a particular collapse step.

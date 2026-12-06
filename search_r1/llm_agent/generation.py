@@ -9,6 +9,7 @@ from verl import DataProto
 from verl.utils.tracking import Tracking
 import shutil
 import requests
+import time
 
 @dataclass
 class GenerationConfig:
@@ -459,7 +460,12 @@ If I want to give the final answer, I should put the answer between <answer> and
             "return_scores": True
         }
         
-        return requests.post(self.config.search_url, json=payload).json()
+        started = time.perf_counter()
+        try:
+            return requests.post(self.config.search_url, json=payload).json()
+        finally:
+            if hasattr(self, 'timing_raw'):
+                self.timing_raw['retrieval_http'] = self.timing_raw.get('retrieval_http', 0.0) + time.perf_counter() - started
 
     def _passages2string(self, retrieval_result):
         format_reference = ''
